@@ -1,0 +1,48 @@
+name: Refresh Novel Data
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 */4 * * *'
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests
+      - name: Fetch and save novel data
+        run: |
+          python3 << 'PYEOF'
+          import requests, json, re
+          headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36"}
+          
+          data = {"hot": [], "new": [], "updated": ""}
+          
+          for rank_type, key in [(1, "hot"), (2, "new")]:
+              r = requests.get(f"https://fanqienovel.com/api/rank/list?type={rank_type}&page=1&size=30",
+                             headers=headers, timeout=20)
+              if r.status_code == 200:
+                  books = r.json().get("data", {}).get("list", r.json().get("data", []))
+                  for b in books:
+                      data[key].append({
+                          "id": b.get("bookId", b.get("book_id", "")),
+                          "title": b.get("bookName", b.get("book_name", "")),
+                          "author": b.get("author", b.get("author_name", "")),
+                          "abstract": b.get("abstract", b.get("description", ""))
+                      })
+          
+          data["updated"] = __import__("datetime").datetime.now().isoformat()
+          
+          with open("novel_data.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          
+          print(f"Saved: hot={len(data['hot'])}, new={len(data['new'])}")
+          PYEOF
+          
+      - name: Commit and push
+        run: |
+          git config user.name "NovelForge Bot"
+          git config user.email "bot@novelforge.dev"
+          git add novel_data.json
+          git diff --staged --quiet || git commit -m "data: refresh novel rankings $(date +%Y-%m-%d)"
+          git push
